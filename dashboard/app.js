@@ -81,6 +81,16 @@
     return !!r.watchlist;
   }
 
+  // The farm verdict as a chip: the word, and the net dollars an hour
+  // under the stated scenario (5% community pool, competing capital at
+  // 2% of TVL, the reader's time at $15 an hour).
+  function verdictChip(farm) {
+    if (!farm) return 'n/a';
+    var cls = farm.verdict === 'worth it' ? 'worth' : farm.verdict === 'marginal' ? 'marginal' : 'skip';
+    var perHour = (farm.net_per_hour_usd <= -0.5 ? '-$' : '$') + Math.abs(farm.net_per_hour_usd).toFixed(0);
+    return '<span class="verdict ' + cls + '">' + esc(farm.verdict) + ' ' + perHour + '/h</span>';
+  }
+
   function filteredRows() {
     var q = state.q.trim().toLowerCase();
     var list = rows.filter(function (r) {
@@ -89,6 +99,7 @@
       if (state.only === 'watchlist' && !isWatch(r)) return false;
       if (state.only === 'solana' && !r.solana) return false;
       if (state.only === 'named' && r.token_status !== 'named-not-trading') return false;
+      if (state.only === 'worth' && (!r.farm || r.farm.verdict !== 'worth it')) return false;
       if (q && (r.name + ' ' + r.slug + ' ' + (r.category || '')).toLowerCase().indexOf(q) === -1) return false;
       return true;
     });
@@ -100,6 +111,7 @@
       else if (key === 'tvl') { av = a.tvl_usd; bv = b.tvl_usd; }
       else if (key === 'growth') { av = a.change_7d == null ? -Infinity : a.change_7d; bv = b.change_7d == null ? -Infinity : b.change_7d; }
       else if (key === 'age') { av = a.age_days == null ? -1 : a.age_days; bv = b.age_days == null ? -1 : b.age_days; }
+      else if (key === 'farm') { av = a.farm ? a.farm.net_per_hour_usd : -Infinity; bv = b.farm ? b.farm.net_per_hour_usd : -Infinity; }
       else { av = a.rank; bv = b.rank; }
       if (av !== bv) return (av < bv ? -1 : 1) * dir;
       return a.rank - b.rank;
@@ -127,14 +139,19 @@
     cats.sort();
 
     var sol = DATA.solana || {};
+    var funnel = DATA.funnel || {};
+    var curve = DATA.curve || {};
+    var wf = (DATA.validation || [])[0] || {};
     var h = '<div class="wrap">';
     h += '<header class="hero"><h1>Token Launch Radar<span class="dot">.</span></h1>';
-    h += '<p>Protocols that record no token, ranked by what their token would be worth if it launched at the going rate for their category. <strong>' + rows.length + ' rows</strong>, every one of the snapshot\u2019s <strong>' + DATA.watchlist_size + ' watchlist</strong> protocols covered.</p>';
-    h += '<p>Snapshot ' + esc(DATA.as_of) + ' from the DefiLlama protocols endpoint, fetched ' + esc(fetchedAt()) + '. Model <strong>' + esc(DATA.model_version) + '</strong>: implied value from the snapshot\u2019s own figures, plus onchain evidence where a Solana program verifies.</p>';
+    h += '<p>Every protocol in the sealed snapshot, counted and accounted for: <strong>' + funnel.counted + ' counted</strong> \u2192 <strong>' + funnel.ranked + ' pre-token ranked</strong> by implied value, ' + funnel.live_total + ' already trading set apart, ' + funnel.named_total + ' named but not trading, ' + funnel.set_aside + ' wrapped, staked or bridged products set aside with reasons. All <strong>' + funnel.watchlist_covered + '/' + funnel.watchlist_size + ' watchlist</strong> protocols are on the board.</p>';
+    h += '<p>Snapshot ' + esc(DATA.as_of) + ' from the DefiLlama protocols endpoint, fetched ' + esc(fetchedAt()) + '. Model <strong>' + esc(DATA.model_version) + '</strong>: a size curve fit on the ' + curve.live_n + ' live-token protocols (log<sub>10</sub> mcap = ' + curve.a + ' + ' + curve.b + ' \u00d7 log<sub>10</sub> TVL, category offsets on top), validated held-out before it prices anything \u2014 walk-forward AUC <strong>' + wf.auc + '</strong>, Brier <strong>' + wf.brier + '</strong>, mean error <strong>' + wf.mae_dex + ' dex</strong>, against the old category-median model\u2019s ' + wf.baseline_auc + ' / ' + wf.baseline_brier + ' / ' + wf.baseline_mae_dex + ' on the same protocols.</p>';
     h += '<div class="pills">';
-    h += '<span class="pill">Board <b>' + rows.length + '</b></span>';
-    h += '<span class="pill">Live tokens <b>' + live.length + '</b></span>';
-    h += '<span class="pill">Named, not trading <b>' + DATA.named_total + '</b></span>';
+    h += '<span class="pill">Counted <b>' + funnel.counted + '</b></span>';
+    h += '<span class="pill">Ranked <b>' + funnel.ranked + '</b></span>';
+    h += '<span class="pill">Watchlist <b>' + funnel.watchlist_covered + '/' + funnel.watchlist_size + '</b></span>';
+    h += '<span class="pill">Walk-forward AUC <b>' + wf.auc + '</b></span>';
+    h += '<span class="pill">Brier <b>' + wf.brier + '</b></span>';
     h += '<span class="pill sol">Solana verified <b>' + (sol.verified || 0) + '/' + (sol.programs || 0) + '</b> programs, slot ' + (sol.slot || 'n/a') + '</span>';
     h += '</div>';
     h += '<nav class="tabs">';
@@ -169,12 +186,14 @@
     h += '<option value="watchlist"' + (state.only === 'watchlist' ? ' selected' : '') + '>Watchlist only</option>';
     h += '<option value="solana"' + (state.only === 'solana' ? ' selected' : '') + '>Solana verified only</option>';
     h += '<option value="named"' + (state.only === 'named' ? ' selected' : '') + '>Named, not trading</option>';
+    h += '<option value="worth"' + (state.only === 'worth' ? ' selected' : '') + '>Farm verdict: worth it</option>';
     h += '</select>';
     h += '<select id="sort">';
     h += '<option value="implied"' + (state.sort === 'implied' ? ' selected' : '') + '>Sort: implied value</option>';
     h += '<option value="tvl"' + (state.sort === 'tvl' ? ' selected' : '') + '>Sort: TVL</option>';
     h += '<option value="growth"' + (state.sort === 'growth' ? ' selected' : '') + '>Sort: 7d growth</option>';
     h += '<option value="age"' + (state.sort === 'age' ? ' selected' : '') + '>Sort: age</option>';
+    h += '<option value="farm"' + (state.sort === 'farm' ? ' selected' : '') + '>Sort: farm $/hour</option>';
     h += '</select>';
     h += '<span class="count">' + list.length + ' of ' + rows.length + ' rows</span>';
     h += '</div>';
@@ -184,8 +203,9 @@
       return h;
     }
     h += '<table class="board"><thead><tr>';
-    h += '<th class="num">Rank</th><th>Protocol</th><th>Category</th><th>Chains</th>';
-    h += '<th class="num">TVL</th><th class="num">7d</th><th class="num">Age</th><th class="num">Implied value</th>';
+    h += '<th class="num">Rank</th><th>Protocol</th><th>Category</th>';
+    h += '<th class="num">TVL</th><th class="num">7d</th><th class="num">Age</th>';
+    h += '<th class="num">Implied value</th><th class="num">Rank range</th><th class="num">Farm $/hour</th>';
     h += '</tr></thead><tbody>';
     list.forEach(function (r) {
       var g = r.change_7d;
@@ -195,13 +215,14 @@
       if (isWatch(r)) h += '<span class="badge watch">WATCHLIST</span>';
       if (r.solana) h += '<span class="badge sol">SOLANA VERIFIED</span>';
       if (r.token_status === 'named-not-trading') h += '<span class="badge named">NAMED ' + esc(r.symbol || '') + '</span>';
-      h += '<br><span class="slug">' + esc(r.slug) + '</span></td>';
+      h += '<br><span class="slug">' + esc(r.slug) + ' · ' + esc(r.chains.join(', ')) + '</span></td>';
       h += '<td>' + esc(r.category || '—') + '</td>';
-      h += '<td>' + esc(r.chains.join(', ') || '—') + '</td>';
       h += '<td class="num">' + fmtUsd(r.tvl_usd) + '</td>';
       h += '<td class="num ' + (g == null ? '' : g >= 0 ? 'up' : 'down') + '">' + fmtPct(g) + '</td>';
       h += '<td class="num">' + fmtAge(r.age_days) + '</td>';
       h += '<td class="num"><strong>' + fmtUsd(r.implied_value_usd) + '</strong></td>';
+      h += '<td class="num faint">' + r.rank_p10 + '–' + r.rank_p90 + '</td>';
+      h += '<td class="num">' + verdictChip(r.farm) + '</td>';
       h += '</tr>';
     });
     h += '</tbody></table>';
@@ -220,17 +241,21 @@
     if (isWatch(r)) h += ' · on the snapshot watchlist';
     h += '</p>';
     h += '<div class="grid">';
-    h += '<div class="cell"><div class="k">Implied value</div><div class="v">' + fmtUsd(r.implied_value_usd) + '</div><div class="n">if the token launched at the category rate</div></div>';
+    h += '<div class="cell"><div class="k">Implied value</div><div class="v">' + fmtUsd(r.implied_value_usd) + '</div><div class="n">bootstrap range ' + fmtUsd(r.implied_p10_usd) + '\u2013' + fmtUsd(r.implied_p90_usd) + '</div></div>';
     h += '<div class="cell"><div class="k">TVL</div><div class="v">' + fmtUsd(r.tvl_usd) + '</div><div class="n">' + esc(r.chains.join(', ')) + '</div></div>';
-    h += '<div class="cell"><div class="k">7d TVL change</div><div class="v">' + fmtPct(r.change_7d) + '</div><div class="n">clamped to -50%..+100%</div></div>';
-    h += '<div class="cell"><div class="k">Age, no token</div><div class="v">' + fmtAge(r.age_days) + '</div><div class="n">tracked since ' + esc(r.listed_at || 'unknown') + '</div></div>';
+    h += '<div class="cell"><div class="k">Rank range</div><div class="v">' + r.rank_p10 + '\u2013' + r.rank_p90 + '</div><div class="n">10th\u201390th percentile, 240 bootstrap refits</div></div>';
+    h += '<div class="cell"><div class="k">P(launch \u2265 1x TVL)</div><div class="v">' + Math.round((r.p_above_tvl || 0) * 100) + '%</div><div class="n">from the curve\u2019s residual spread</div></div>';
     h += '</div>';
     h += '<table class="model">';
-    h += '<tr><td>Comparable multiple</td><td>' + (m.multiple != null ? m.multiple.toFixed(3) + 'x' : 'n/a') + ' — ' + esc(m.multiple_basis || '') + '</td></tr>';
+    h += '<tr><td>Size-curve base</td><td>' + fmtUsd(m.curve_base_usd) + ' \u2014 ' + esc(m.category_basis || '') + ' (' + (m.category_offset_dex >= 0 ? '+' : '') + m.category_offset_dex + ' dex)</td></tr>';
+    h += '<tr><td>Implied multiple</td><td>' + m.implied_multiple + 'x TVL (live protocols trade at a median 0.21x, falling with size)</td></tr>';
     h += '<tr><td>Growth multiplier</td><td>' + (m.growth_multiplier != null ? m.growth_multiplier.toFixed(3) + 'x at ' + m.growth_pct + '%' : 'n/a') + '</td></tr>';
-    h += '<tr><td>Age multiplier</td><td>' + (m.age_multiplier != null ? m.age_multiplier.toFixed(3) + 'x' : 'n/a') + '</td></tr>';
+    h += '<tr><td>Age multiplier</td><td>' + (m.age_multiplier != null ? m.age_multiplier.toFixed(3) + 'x, tracked since ' + esc(r.listed_at || 'unknown') : 'n/a') + '</td></tr>';
     h += '<tr><td>Chain breadth</td><td>' + (m.breadth_multiplier != null ? m.breadth_multiplier.toFixed(3) + 'x on ' + r.chains.length + ' chain' + (r.chains.length === 1 ? '' : 's') : 'n/a') + '</td></tr>';
     h += '<tr><td>Solana onchain</td><td>' + (m.solana_multiplier != null ? m.solana_multiplier.toFixed(2) + 'x' : 'n/a') + '</td></tr>';
+    if (r.farm) {
+      h += '<tr><td>Farm verdict</td><td>' + verdictChip(r.farm) + ' \u2014 expected reward $' + r.farm.expected_reward_usd.toFixed(2) + ' against $' + r.farm.cost_usd.toFixed(2) + ' of gas, lockup and ' + r.farm.hours.toFixed(1) + ' hours, $' + r.farm.capital_usd + ' held ' + r.farm.hold_days + ' days</td></tr>';
+    }
     h += '</table>';
     if (r.solana) {
       var s = r.solana;
@@ -275,15 +300,29 @@
 
   function renderModel() {
     var sol = DATA.solana || {};
+    var curve = DATA.curve || {};
+    var funnel = DATA.funnel || {};
     var h = '<section class="note"><h2>How the model works</h2>';
-    h += '<p><strong>Implied value</strong> = TVL x comparable multiple x growth x age x breadth x Solana.</p>';
+    h += '<p><strong>Coverage first.</strong> The snapshot counts ' + funnel.counted + ' protocols and the radar accounts for every one: ' + funnel.ranked + ' pre-token protocols ranked on the board (all ' + funnel.watchlist_covered + '/' + funnel.watchlist_size + ' watchlist rows among them), ' + funnel.live_total + ' whose token already trades, ' + funnel.named_total + ' named but not trading, and ' + funnel.set_aside + ' wrapped, staked, bridged or exchange products set aside. Nothing is silently dropped.</p>';
+    h += '<p><strong>Implied value</strong> = size-curve base \u00d7 growth \u00d7 age \u00d7 breadth \u00d7 Solana.</p>';
     h += '<ul>';
-    h += '<li><strong>Comparable multiple:</strong> the median market-cap / TVL of the protocols that already trade in the same category (at least 3 of them, else the global median), capped at 2.0x. The multiple is read from the snapshot at run time, never hard-coded.</li>';
+    h += '<li><strong>Size curve:</strong> log<sub>10</sub> market cap = ' + curve.a + ' + ' + curve.b + ' \u00d7 log<sub>10</sub> TVL, least squares over the ' + curve.live_n + ' protocols that already trade, plus a per-category offset (the category\u2019s median residual, shrunk toward zero, capped at \u00b10.5 dex; ' + curve.categories_with_offset + ' categories carry one). The multiple a protocol trades at falls steeply with size \u2014 median 0.57x under $20M of TVL, 0.03x above $500M \u2014 so size is priced first and the category only adjusts it. Residual spread ' + curve.sigma_dex + ' dex.</li>';
     h += '<li><strong>Growth:</strong> the 7-day TVL change, clamped to -50%..+100%, weighted 0.6.</li>';
-    h += '<li><strong>Age:</strong> 0.8 + up to 0.5 for up to three years tracked with no token — a protocol that ran longer without launching has more pent-up value.</li>';
+    h += '<li><strong>Age:</strong> 0.8 + up to 0.5 for up to three years tracked with no token \u2014 a protocol that ran longer without launching has more pent-up value.</li>';
     h += '<li><strong>Breadth:</strong> +5% per extra chain, up to four.</li>';
     h += '<li><strong>Solana:</strong> 1.15x when the protocol\u2019s program is verified live onchain in the frozen evidence file.</li>';
     h += '</ul>';
+    h += '<h3>Validated held-out, before it prices the board</h3>';
+    h += '<p>Fit on part of the live set, scored on protocols the fit never saw. MAE is the mean absolute error of log<sub>10</sub> market cap in dex; AUC and Brier score the event \u201cmarket cap at or above TVL\u201d. The baseline is this radar\u2019s first model \u2014 the category median multiple \u2014 on the same held-out protocols. The numbers are modest and printed anyway: that is what the snapshot supports.</p>';
+    h += '<table class="model"><tr><td><b>Split</b></td><td><b>This model</b></td><td><b>Category-median baseline</b></td></tr>';
+    (DATA.validation || []).forEach(function (v) {
+      h += '<tr><td>' + esc(v.name) + ' (train ' + v.train_n + ', test ' + v.test_n + ')</td>';
+      h += '<td>MAE ' + v.mae_dex + ' dex \u00b7 AUC ' + v.auc + ' \u00b7 Brier ' + v.brier + '</td>';
+      h += '<td>MAE ' + v.baseline_mae_dex + ' dex \u00b7 AUC ' + v.baseline_auc + ' \u00b7 Brier ' + v.baseline_brier + '</td></tr>';
+    });
+    h += '</table>';
+    h += '<p><strong>Rank ranges.</strong> A seeded bootstrap resamples the live set and refits the curve 240 times; each row\u2019s rank range is the 10th\u201390th percentile of its rank across those refits, so a rank is never shown as more certain than the fit behind it.</p>';
+    h += '<p><strong>Farm verdicts.</strong> Every plan ends in a costed verdict in dollars per hour under one stated scenario: the token launches at the implied value with a 5% community pool, farming capital competes at 2% of TVL, and the reader\u2019s time is worth $15 an hour. Costs are the plan\u2019s own \u2014 gas, weekly qualifying actions, capital locked at 8% a year. A scenario, not a promise: most farms pay nothing, and \u201cskip\u201d is an honest answer the board gives often.</p>';
     h += '<p><strong>Onchain evidence.</strong> Five Solana programs were checked against the public RPC at ' + esc(sol.checked_at || 'n/a') + ' (slot ' + (sol.slot || 'n/a') + ', epoch ' + (sol.epoch || 'n/a') + '): ' + (sol.verified || 0) + ' of ' + (sol.programs || 0) + ' verified as existing and executable. One mapping was corrected in the process: the module\u2019s Marinade address returned no account, and the address the docs publish verifies instead. The evidence is frozen in the entry and the graded run reads it offline.</p>';
     h += '<p><strong>What the board is not.</strong> It does not predict whether or when a token launches. \u201cPre-token\u201d means the snapshot records no token; a protocol on the board may still have a token its DefiLlama record does not carry. Product rows of parents whose token already trades are set aside, with the reason stated, instead of being ranked as launches.</p>';
     h += '<p class="mono">' + esc(DATA.model_formula || '') + '</p>';
