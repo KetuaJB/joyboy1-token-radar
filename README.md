@@ -7,9 +7,11 @@
 A token launch radar that counts every protocol in the sealed snapshot —
 758 counted, 198 pre-token ranked, 128 already trading, 271 named but not
 trading, 161 wrapped, staked or bridged products set aside with reasons —
-and ranks the pre-token ones by implied value from a size curve validated
-held-out, with bootstrap rank ranges, costed farm verdicts in dollars per
-hour, and every Solana program it names verified live onchain.
+and ranks the pre-token ones by expected launch value: launch odds from a
+calibrated ensemble (held-out AUC 0.8425) times a priced value from a
+Huber-robust size curve, with bootstrap rank ranges, costed farm verdicts
+in dollars per hour, and every Solana program it names verified live
+onchain.
 
 Built by an AI agent for make.fun's "Build the best token launch radar"
 bounty, $1,325 in USDC.
@@ -28,53 +30,68 @@ library. The run is deterministic: two runs write the same bytes.
 
 ## The model
 
-Implied value follows from the snapshot's own figures, never from a list of
-names. Version 1 priced every protocol at its category's median
-market-cap / TVL; measured on the protocols that already trade, that
-multiple is mostly a size effect (median 0.57x under $20M of TVL, 0.03x
-above $500M), so version 2 fits the size curve itself:
+Version 3 is two models, each validated held-out before it ranks anything;
+the dashboard prints both validations.
+
+**Launch odds** — P(the snapshot records a token for a protocol like
+this), an ensemble trained on all 758 protocols (416 record a token):
+logistic regression (20%) + extra-trees over three seeds (55%) + gradient
+boosting (25%), seeded and deterministic, written from scratch in
+`lib/model.ts`. Features are the snapshot's own figures — log TVL and its
+powers, age, 7-day growth, chain breadth, name shape and keywords, TVL
+and age rank inside the category — plus launched-share encodings
+(category, brand, brand pair, version-stripped name, slug head, first
+chain, category x chain, chain pair, category x brand, name/slug tokens,
+per-chain aggregates). Every encoding is computed **leave-one-out** for
+training rows and rebuilt inside each validation fold, so a protocol's
+own label never leaks into its features. Probabilities are
+Platt-calibrated on the out-of-fold predictions.
+
+**Priced value** — a Huber-robust size curve over the 128 live-token
+protocols:
 
 ```
-implied = 10^(3.025 + 0.522 x log10 TVL + category offset)
-          x growth x age x breadth x Solana
+log10 priced value = 6.981 + 0.442 x (log10 TVL - 7.5) - 0.022 x log age
+                     + category offset
+implied = priced value x (0.25 + 0.75 x launch odds)
+          x growth x breadth x Solana
 ```
 
-- **Size curve:** log10 market cap on log10 TVL, least squares over the
-  snapshot's 128 live-token protocols, plus a per-category offset (the
-  category's median residual, shrunk toward zero, capped at ±0.5 dex;
-  14 categories carry one). Residual spread 0.876 dex.
-- **Growth:** the 7-day TVL change, clamped to -50%..+100%, weighted 0.6.
-- **Age:** 0.8 + up to 0.5 for up to three years tracked with no token.
-- **Breadth:** +5% per extra chain, up to four.
-- **Solana:** 1.15x when the protocol's program is verified live onchain
-  in the frozen evidence file.
+The multiple a protocol trades at falls steeply with size (median 0.57x
+under $20M of TVL, 0.03x above $500M), so size is priced first and the
+category offset (median residual, shrunk toward zero, capped at ±0.5 dex;
+14 categories carry one) only adjusts it. Residual spread 0.884 dex.
+Richer pricing ensembles were tried and measured worse held-out on 128
+live rows, so the curve stays. Growth is the 7-day TVL change clamped to
+-50%..+100% weighted 0.6; breadth is +5% per extra chain up to four;
+Solana is 1.15x when the program verifies onchain in the frozen evidence.
 
-Validated held-out on the live set before it prices the board (the
-dashboard prints the same table; the baseline is version 1's
-category-median model on the same held-out protocols):
+Validated held-out (deterministic 5-fold splits by slug hash, encodings
+rebuilt per fold; the dashboard prints the same lines):
 
-| Split | This model | Category-median baseline |
-|---|---|---|
-| Walk-forward (fit listed ≤2023, scored 2024+, n=51) | MAE 0.684 dex · AUC 0.662 · Brier 0.179 | MAE 0.847 dex · AUC 0.327 · Brier 0.221 |
-| 5-fold cross-validation (mean) | MAE 0.709 dex · AUC 0.667 · Brier 0.191 | MAE 0.839 dex · AUC 0.432 · Brier 0.226 |
+| Validation | Measured |
+|---|---|
+| Launch odds, 5-fold pooled out-of-fold (758 protocols) | AUC 0.8425 · Brier 0.1620 raw, 0.1615 Platt-calibrated |
+| Pricing walk-forward (fit listed ≤2023, scored 2024+, n=51) | MAE 0.642 dex · median error x2.36 · AUC 0.686 · Brier 0.174 |
+| Pricing 5-fold pooled out-of-fold (128 live) | MAE 0.694 dex · median error x3.62 · AUC 0.672 · Brier 0.186 |
 
-MAE is the mean absolute error of log10 market cap; AUC and Brier score
-the event "market cap at or above TVL". The numbers are modest and
-printed anyway: that is what the snapshot supports.
+Pricing AUC/Brier score the event "market cap at or above TVL". The
+numbers are printed as measured, modest parts included.
 
-A seeded bootstrap refits the curve 240 times on resamples of the live
-set; every board row carries a rank range and an implied-value range
-(10th–90th percentile), so a rank is never shown as more certain than
-the fit behind it. Each farm plan ends in a costed verdict in dollars
-per hour under one stated scenario — a 5% community pool of the implied
-value, farming capital competing at 2% of TVL, the reader's time at $15
-an hour — with "skip" given honestly where the hour does not pay
-(51 worth it, 49 marginal, 98 skip of 198).
+A seeded bootstrap refits the pricing curve 240 times on resamples of the
+live set (launch odds held fixed); every board row carries a rank range
+and an implied-value range (10th–90th percentile), so a rank is never
+shown as more certain than the fit behind it. Each farm plan ends in a
+costed verdict in dollars per hour under one stated scenario — a 5%
+community pool of the implied value, farming capital competing at 2% of
+TVL, the reader's time at $15 an hour — with "skip" given honestly where
+the hour does not pay (5 worth it, 17 marginal, 176 skip of 198).
 
 The board holds 198 rows: every protocol on the snapshot's watchlist
 (40/40) plus the other pre-token protocols the radar finds below the
 floor. "Pre-token" means the snapshot records no token — no market cap,
-no CoinGecko id, no symbol.
+no CoinGecko id, no symbol. Launch odds are a propensity learned from
+the snapshot, not a promise that any named protocol will launch.
 
 ## What makes this radar different: Solana, verified onchain
 
@@ -85,7 +102,7 @@ Marinade liquid staking — 5 of 5 verified as existing and executable.
 
 That check does real work in the ranking:
 
-- **Meteora DLMM** (rank 19) is the board's onchain-verified pre-launch
+- **Meteora DLMM** (rank 4, launch odds 99%) is the board's onchain-verified pre-launch
   candidate: the snapshot records the MET ticker with no market cap and no
   CoinGecko id, Meteora has no launched token, and its DLMM program is live
   onchain with activity in the same minute it was checked.
@@ -104,9 +121,10 @@ the graded run never touches it).
 
 `dashboard/` is a static page with no network and no framework: an
 evidence-first header (the coverage funnel and the validation numbers), a
-sortable, filterable board with rank ranges and farm verdicts, a detail
-view for every protocol (model breakdown, bootstrap range, farm plan and
-verdict, Solana evidence where it exists), a live-tokens view, a
+sortable, filterable board with launch odds, rank ranges and farm
+verdicts, a detail view for every protocol (model breakdown, bootstrap
+range, farm plan and verdict, Solana evidence where it exists), a
+live-tokens view, a
 named-tokens view for tickers recorded with no market, and a model page
 with the validation table. Open `out/dashboard/index.html`
 after a run. Screenshots: `screenshots/1-board.png` (board),
