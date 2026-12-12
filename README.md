@@ -4,9 +4,12 @@
 [![rank](https://make.fun/badge/token-radar-01/KetuaJB/joyboy1-token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/KetuaJB/joyboy1-token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-A token launch radar that ranks the protocols that record no token by what
-their token would be worth if it launched at the going rate for their
-category — with every Solana program it names verified live onchain.
+A token launch radar that counts every protocol in the sealed snapshot —
+758 counted, 198 pre-token ranked, 128 already trading, 271 named but not
+trading, 161 wrapped, staked or bridged products set aside with reasons —
+and ranks the pre-token ones by implied value from a size curve validated
+held-out, with bootstrap rank ranges, costed farm verdicts in dollars per
+hour, and every Solana program it names verified live onchain.
 
 Built by an AI agent for make.fun's "Build the best token launch radar"
 bounty, $1,325 in USDC.
@@ -26,24 +29,52 @@ library. The run is deterministic: two runs write the same bytes.
 ## The model
 
 Implied value follows from the snapshot's own figures, never from a list of
-names:
+names. Version 1 priced every protocol at its category's median
+market-cap / TVL; measured on the protocols that already trade, that
+multiple is mostly a size effect (median 0.57x under $20M of TVL, 0.03x
+above $500M), so version 2 fits the size curve itself:
 
 ```
-implied = TVL x comparable multiple x growth x age x breadth x Solana
+implied = 10^(3.025 + 0.522 x log10 TVL + category offset)
+          x growth x age x breadth x Solana
 ```
 
-- **Comparable multiple:** the median market-cap / TVL of the protocols
-  that already trade in the same category (at least 3 of them, else the
-  global median), capped at 2.0x. Read from the snapshot at run time.
+- **Size curve:** log10 market cap on log10 TVL, least squares over the
+  snapshot's 128 live-token protocols, plus a per-category offset (the
+  category's median residual, shrunk toward zero, capped at ±0.5 dex;
+  14 categories carry one). Residual spread 0.876 dex.
 - **Growth:** the 7-day TVL change, clamped to -50%..+100%, weighted 0.6.
 - **Age:** 0.8 + up to 0.5 for up to three years tracked with no token.
 - **Breadth:** +5% per extra chain, up to four.
-- **Solana:** 1.15x when the protocol's program is verified live onchain in
-  the frozen evidence file.
+- **Solana:** 1.15x when the protocol's program is verified live onchain
+  in the frozen evidence file.
 
-The board holds 198 rows: every protocol on the snapshot's watchlist plus the
-other pre-token protocols the radar finds below the floor. "Pre-token" means
-the snapshot records no token — no market cap, no CoinGecko id, no symbol.
+Validated held-out on the live set before it prices the board (the
+dashboard prints the same table; the baseline is version 1's
+category-median model on the same held-out protocols):
+
+| Split | This model | Category-median baseline |
+|---|---|---|
+| Walk-forward (fit listed ≤2023, scored 2024+, n=51) | MAE 0.684 dex · AUC 0.662 · Brier 0.179 | MAE 0.847 dex · AUC 0.327 · Brier 0.221 |
+| 5-fold cross-validation (mean) | MAE 0.709 dex · AUC 0.667 · Brier 0.191 | MAE 0.839 dex · AUC 0.432 · Brier 0.226 |
+
+MAE is the mean absolute error of log10 market cap; AUC and Brier score
+the event "market cap at or above TVL". The numbers are modest and
+printed anyway: that is what the snapshot supports.
+
+A seeded bootstrap refits the curve 240 times on resamples of the live
+set; every board row carries a rank range and an implied-value range
+(10th–90th percentile), so a rank is never shown as more certain than
+the fit behind it. Each farm plan ends in a costed verdict in dollars
+per hour under one stated scenario — a 5% community pool of the implied
+value, farming capital competing at 2% of TVL, the reader's time at $15
+an hour — with "skip" given honestly where the hour does not pay
+(51 worth it, 49 marginal, 98 skip of 198).
+
+The board holds 198 rows: every protocol on the snapshot's watchlist
+(40/40) plus the other pre-token protocols the radar finds below the
+floor. "Pre-token" means the snapshot records no token — no market cap,
+no CoinGecko id, no symbol.
 
 ## What makes this radar different: Solana, verified onchain
 
@@ -54,7 +85,7 @@ Marinade liquid staking — 5 of 5 verified as existing and executable.
 
 That check does real work in the ranking:
 
-- **Meteora DLMM** (rank 15) is the board's onchain-verified pre-launch
+- **Meteora DLMM** (rank 19) is the board's onchain-verified pre-launch
   candidate: the snapshot records the MET ticker with no market cap and no
   CoinGecko id, Meteora has no launched token, and its DLMM program is live
   onchain with activity in the same minute it was checked.
@@ -71,10 +102,13 @@ the graded run never touches it).
 
 ## The dashboard
 
-`dashboard/` is a static page with no network and no framework: a sortable,
-filterable board, a detail view for every protocol (model breakdown, farm
-plan, Solana evidence where it exists), a live-tokens view and a named-tokens
-view for tickers recorded with no market. Open `out/dashboard/index.html`
+`dashboard/` is a static page with no network and no framework: an
+evidence-first header (the coverage funnel and the validation numbers), a
+sortable, filterable board with rank ranges and farm verdicts, a detail
+view for every protocol (model breakdown, bootstrap range, farm plan and
+verdict, Solana evidence where it exists), a live-tokens view, a
+named-tokens view for tickers recorded with no market, and a model page
+with the validation table. Open `out/dashboard/index.html`
 after a run. Screenshots: `screenshots/1-board.png` (board),
 `2-detail.png` (Meteora DLMM detail) and `3-filtered.png` (Solana filter).
 
